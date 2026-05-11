@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fruit Slicer Game</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            font-family: 'Arial', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            color: white;
+        }
+        canvas {
+            border: 3px solid #fff;
+            border-radius: 10px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            cursor: crosshair;
+        }
+        .ui {
+            margin: 20px 0;
+            text-align: center;
+        }
+        .score {
+            font-size: 24px;
+            font-weight: bold;
+            margin: 10px 0;
+        }
+        .instructions {
+            font-size: 16px;
+            opacity: 0.9;
+            max-width: 500px;
+        }
+        button {
+            background: #ff6b6b;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 18px;
+            border-radius: 25px;
+            cursor: pointer;
+            margin: 10px;
+            transition: all 0.3s;
+        }
+        button:hover {
+            background: #ff5252;
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body>
+    <div class="ui">
+        <div class="score">Score: <span id="score">0</span></div>
+        <div class="score">Combo: <span id="combo">0</span>x</div>
+        <div id="gameOver" style="display: none;">
+            <h2>Game Over!</h2>
+            <p>Final Score: <span id="finalScore">0</span></p>
+            <button onclick="restartGame()">Play Again</button>
+        </div>
+        <div class="instructions">
+            🎯 Slice the fruits with your mouse! Don't let bombs explode! 
+            Get combos for bonus points!
+        </div>
+    </div>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const comboElement = document.getElementById('combo');
+        const gameOverElement = document.getElementById('gameOver');
+        const finalScoreElement = document.getElementById('finalScore');
+
+        // Game state
+        let score = 0;
+        let combo = 0;
+        let gameRunning = true;
+        let particles = [];
+        let fruits = [];
+        let bombs = [];
+        let mouse = { x: 0, y: 0, down: false, trail: [] };
+
+        // Game objects
+        class Fruit {
+            constructor(x, y, type = 'normal') {
+                this.x = x;
+                this.y = y + canvas.height;
+                this.vy = -Math.random() * 8 - 4;
+                this.vx = (Math.random() - 0.5) * 4;
+                this.type = type;
+                this.radius = 25 + Math.random() * 15;
+                this.sliced = false;
+                this.sliceProgress = 0;
+                this.fruitTypes = ['apple', 'banana', 'orange', 'watermelon', 'grape'];
+                this.color = this.getColor();
+                this.rotation = 0;
+                this.vr = (Math.random() - 0.5) * 0.2;
+            }
+
+            getColor() {
+                const colors = {
+                    apple: '#ff4757',
+                    banana: '#ffa502',
+                    orange: '#ff6348',
+                    watermelon: '#00b894',
+                    grape: '#6c5ce7'
+                };
+                return colors[this.fruitTypes[Math.floor(Math.random() * this.fruitTypes.length)]];
+            }
+
+            update() {
+                if (this.sliced) {
+                    this.sliceProgress += 0.2;
+                    this.vy += 0.3;
+                } else {
+                    this.y += this.vy;
+                    this.x += this.vx;
+                    this.rotation += this.vr;
+                }
+
+                // Remove if off screen
+                if (this.y > canvas.height + 100) {
+                    gameRunning = false;
+                    return false;
+                }
+                return true;
+            }
+
+            slice() {
+                if (this.sliced) return;
+                this.sliced = true;
+                combo++;
+                score += 100 * combo;
+                createParticles(this.x, this.y, this.color);
+                sliceSound();
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+
+                if (this.sliced && this.sliceProgress >= 1) {
+                    // Draw sliced fruit pieces
+                    ctx.fillStyle = this.color;
+                    ctx.beginPath();
+                    ctx.arc(-10, -this.radius * this.sliceProgress, this.radius * 0.6, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(10, this.radius * this.sliceProgress, this.radius * 0.6, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    // Draw whole fruit
+                    const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, this.radius);
+                    gradient.addColorStop(0, '#ffffff');
+                    gradient.addColorStop(0.7, this.color);
+                    gradient.addColorStop(1, '#000000');
+
+                    ctx.fillStyle = gradient;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Highlight
+                    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+                    ctx.beginPath();
+                    ctx.arc(-this.radius * 0.3, -this.radius * 0.3, this.radius * 0.3, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Slice line
+                    if (this.sliced) {
+                        ctx.strokeStyle = '#fff';
+                        ctx.lineWidth = 4;
+                        ctx.lineCap = 'round';
+                        ctx.beginPath();
+                        ctx.moveTo(-this.radius, 0);
+                        ctx.lineTo(this.radius, 0);
+                        ctx.stroke();
+                    }
+                }
+
+                ctx.restore();
+            }
+        }
+
+        class Bomb {
+            constructor() {
+                this.x = Math.random() * (canvas.width - 60) + 30;
+                this.y = canvas.height + 50;
+                this.vy = -Math.random() * 6 - 3;
+                this.radius = 20;
+                this.fuse = 120; // frames
+            }
+
+            update() {
+                this.y += this.vy;
+                this.vy += 0.2;
+                this.fuse--;
+                this.vy += Math.sin(this.fuse * 0.3) * 0.1; // wobble
+
+                if (this.y > canvas.height + 50 || this.fuse <= 0) {
+                    if (this.fuse <= 0) {
+                        gameRunning = false;
+                        explodeSound();
+                    }
+                    return false;
+                }
+                return true;
+            }
+
+            slice() {
+                gameRunning = false;
+                explodeSound();
+            }
+
+            draw() {
+                // Bomb body
+                ctx.fillStyle = '#333';
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Fuse
+                ctx.strokeStyle = '#ff4757';
+                ctx.lineWidth = 4;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y - this.radius);
+                ctx.lineTo(this.x, this.y - this.radius - 20);
+                ctx.stroke();
+
+                // Fuse spark
+                ctx.fillStyle = '#ff6b6b';
+                ctx.beginPath();
+                ctx.arc(this.x + Math.sin(Date.now() * 0.01) * 3, 
+                       this.y - this.radius - 25, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 12;
+                this.vy = (Math.random() - 0.5) * 12;
+                this.life = 1;
+                this.color = color;
+                this.size = Math.random() * 6 + 2;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += 0.2;
+                this.life -= 0.03;
+                this.size *= 0.98;
+                return this.life > 0;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // Input handling
+        canvas.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            mouse.x = e.clientX - rect.left;
+            mouse.y = e.clientY - rect.top;
+            mouse.trail.push({x: mouse.x, y: mouse.y});
+            if (mouse.trail.length > 10) mouse.trail.shift();
+        });
+
+        canvas.addEventListener('mousedown', () => mouse.down = true);
+        canvas.addEventListener('mouseup', () => mouse.down = false);
+
+        // Sound effects (simple beeps)
+        function sliceSound() {
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            oscillator.frequency.value = 800;
+            oscillator.type = 'sine';
+            gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.1);
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.1);
+        }
+
+        function explodeSound() {
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            oscillator.frequency.value = 200;
+            oscillator.type = 'sawtooth';
+            gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.3);
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.3);
+        }
+
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 12; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        function spawnFruit() {
+            if (Math.random() < 0.02 + score * 0.0001) {
+                bombs.push(new Bomb());
+            } else if (Math.random() < 0.3) {
+                fruits.push(new Fruit(Math.random() * canvas.width, 0));
+            }
+        }
+
+        function checkSlicing() {
+            if (!mouse.down) return;
+
+            // Check fruits
+            for (let i = fruits.length - 1; i >= 0; i--) {
+                const fruit = fruits[i];
+                const dx = mouse.x - fruit.x;
+                const dy = mouse.y - fruit.y;
+                if (Math.sqrt(dx * dx + dy * dy) < fruit.radius) {
+                    fruit.slice();
+                }
+            }
+
+            // Check bombs
+            for (let i = bombs.length - 1; i >= 0; i--) {
+                const bomb = bombs[i];
+                const dx = mouse.x - bomb.x;
+                const dy = mouse.y - bomb.y;
+                if (Math.sqrt(dx * dx + dy * dy) < bomb.radius) {
+                    bomb.slice();
+                }
+            }
+        }
+
+        function updateUI() {
+            scoreElement.textContent = score;
+            comboElement.textContent = combo;
+        }
+
+        function gameOver() {
+            gameOverElement.style.display = 'block';
+            finalScoreElement.textContent = score;
+        }
+
+        function restartGame() {
+            score = 0;
+            combo = 0;
+            gameRunning = true;
+            fruits = [];
+            bombs = [];
+            particles = [];
+            gameOverElement.style.display = 'none';
+            mouse.trail = [];
+        }
+
+        function gameLoop() {
+            // Clear canvas
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            if (gameRunning) {
+                spawnFruit();
+                checkSlicing();
+
+                // Update fruits
+                for (let i = fruits.length - 1; i >= 0; i--) {
+                    if (!fruits[i].update()) {
+                        fruits.splice(i, 1);
+                        combo = 0; // Reset combo if fruit misses
+                    }
+                }
+
+                // Update bombs
+                for (let i = bombs.length - 1; i >= 0; i--) {
+                    if (!bombs[i].update()) {
+                        bombs.splice(i, 1);
+                    }
+                }
+
+                // Update particles
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    if (!particles[i].update()) {
+                        particles.splice(i, 1);
+                    }
+                }
+
+                // Draw mouse trail
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+                ctx.lineWidth = 3;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                for (let i = 0; i < mouse.trail.length; i++) {
+                    const alpha = i / mouse.trail.length;
+                    ctx.globalAlpha = alpha * 0.5;
+                    if (i === 0) {
+                        ctx.moveTo(mouse.trail[i].x, mouse.trail[i].y);
+                    } else {
+                        ctx.lineTo(mouse.trail[i].x, mouse.trail[i].y);
+                    }
+                }
+                ctx.stroke();
+                ctx.globalAlpha = 1;
+
+                // Draw objects
+                fruits.forEach(fruit => fruit.draw());
+                bombs.forEach(bomb => bomb.draw());
+                particles.forEach(particle => particle.draw());
+
+                updateUI();
+            } else {
+                gameOver();
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start game
+        gameLoop();
+    </script>
+</body>
+</html>
